@@ -7,7 +7,7 @@ public class Task_SetBlackBoard : Node
     
     public override Node Clone()
     {
-        var node = Instantiate(this);
+        var node = new Task_SetBlackBoard();
         node.Utils = Utils;
         return node;
     }

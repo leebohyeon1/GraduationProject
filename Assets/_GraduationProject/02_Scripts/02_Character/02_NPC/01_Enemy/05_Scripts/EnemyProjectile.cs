@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Pool;
-using UnityEngine.SceneManagement;
 
 public class EnemyProjectile : MonoBehaviour
 {
@@ -10,8 +9,6 @@ public class EnemyProjectile : MonoBehaviour
     private float _lifeRemaining;
     private DamageData _data;
     private bool _isActive;
-    private Collider _pendingPlayer;
-    private float _contactDeadline;
 
     public GameObject Owner { get; private set; }
     public float MoveSpeed => _moveSpeed;
@@ -26,17 +23,10 @@ public class EnemyProjectile : MonoBehaviour
         _moveDirection = dir;
         _moveSpeed = speed;
         _data = data;
-        _data.SourceEnemy = owner != null && owner.GetComponent<PlayerController>() ? null : enemy;
         Owner = owner;
-        if (owner && owner.GetComponent<PlayerController>()) {
-            _data.IsReflectedProjectile = true;
-            _data.DeathKnockbackForce = Mathf.Max(_data.DeathKnockbackForce,16f);
-            _data.DeathKnockbackDuration = .2f;
-        }
         _data.AttackerTransform = transform;
         _lifeRemaining = 5f;
         _isActive = true;
-        _pendingPlayer=null;
     }
 
     private void Update()
@@ -47,15 +37,6 @@ public class EnemyProjectile : MonoBehaviour
         }
 
         _lifeRemaining -= Time.deltaTime;
-        if(_pendingPlayer) {
-            if(Time.time>=_contactDeadline) {
-                var health=_pendingPlayer.GetComponentInParent<PlayerHealth>();
-                if(health)health.TakeDamage(_data);
-                if(_enemy)_enemy.animHandler.PlayFeedbackAtPosition(feedbackname,transform.position,false);
-                ReleaseSelf();
-            }
-            return;
-        }
         if (_lifeRemaining <= 0f)
         {
             ReleaseSelf();
@@ -72,17 +53,13 @@ public class EnemyProjectile : MonoBehaviour
             return;
         }
 
-        if (Owner != null && (other.gameObject == Owner || other.transform.IsChildOf(Owner.transform)))
+        if (Owner != null && other.gameObject == Owner.gameObject)
         {
             return;
         }
 
         if (other.TryGetComponent<IDamageable>(out var health))
         {
-            if(other.GetComponentInParent<PlayerController>()) {
-                if(!_pendingPlayer){_pendingPlayer=other;_contactDeadline=Time.time+.14f;}
-                return;
-            }
             _enemy.animHandler.PlayFeedbackAtPosition(feedbackname, transform.position);
             health.TakeDamage(_data);
             AttackOutcomeRecorder.RecordSuccessfulHit(_enemy?._aiController?._aiBrain?.blackboard);
@@ -119,44 +96,9 @@ public class EnemyProjectile : MonoBehaviour
 
 public static class ProjectilePoolManager
 {
-    // The same prefab may be used by multiple additive scenes. Each scene owns
-    // its pool so unloading one scene cannot leave stale objects or clear another.
-    private static readonly Dictionary<long, ObjectPool<GameObject>> Pools = new();
-    private static readonly Dictionary<long, GameObject> Prefabs = new();
-    private static readonly Dictionary<GameObject, long> InstanceKeys = new();
-
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetPools()
-    {
-        SceneManager.sceneUnloaded -= OnSceneUnloaded;
-        foreach (var pool in Pools.Values) pool.Clear();
-        Pools.Clear();
-        Prefabs.Clear();
-        InstanceKeys.Clear();
-        SceneManager.sceneUnloaded += OnSceneUnloaded;
-    }
-
-    private static void OnSceneUnloaded(Scene scene)
-    {
-        var keys = new List<long>();
-        foreach (var key in Pools.Keys)
-            if ((int)(key >> 32) == scene.handle) keys.Add(key);
-
-        foreach (var key in keys)
-        {
-            Pools[key].Clear();
-            Pools.Remove(key);
-            Prefabs.Remove(key);
-        }
-
-        // Unity destroys active instances as well as inactive pool contents when
-        // unloading their scene; remove their managed wrappers from the map too.
-        var staleInstances = new List<GameObject>();
-        foreach (var pair in InstanceKeys)
-            if ((int)(pair.Value >> 32) == scene.handle || !pair.Key)
-                staleInstances.Add(pair.Key);
-        foreach (var instance in staleInstances) InstanceKeys.Remove(instance);
-    }
+    private static readonly Dictionary<int, ObjectPool<GameObject>> Pools = new();
+    private static readonly Dictionary<int, GameObject> Prefabs = new();
+    private static readonly Dictionary<GameObject, int> InstanceKeys = new();
 
     public static GameObject GetProjectile(GameObject prefab, Vector3 position, Quaternion rotation)
     {
@@ -165,7 +107,7 @@ public static class ProjectilePoolManager
             return null;
         }
 
-        long key = ((long)(int)SceneManager.GetActiveScene().handle << 32) | (uint)prefab.GetInstanceID();
+        int key = prefab.GetInstanceID();
         if (!Pools.TryGetValue(key, out ObjectPool<GameObject> pool))
         {
             Prefabs[key] = prefab;
@@ -174,13 +116,6 @@ public static class ProjectilePoolManager
         }
 
         GameObject instance = pool.Get();
-        // Scene unload can destroy inactive pooled objects; discard stale entries.
-        while (!instance)
-        {
-            if (!ReferenceEquals(instance, null)) InstanceKeys.Remove(instance);
-            instance = pool.Get();
-        }
-        ResetPhysics(instance);
         instance.transform.SetPositionAndRotation(position, rotation);
         return instance;
     }
@@ -192,7 +127,7 @@ public static class ProjectilePoolManager
             return;
         }
 
-        if (InstanceKeys.TryGetValue(instance, out long key) && Pools.TryGetValue(key, out ObjectPool<GameObject> pool))
+        if (InstanceKeys.TryGetValue(instance, out int key) && Pools.TryGetValue(key, out ObjectPool<GameObject> pool))
         {
             pool.Release(instance);
             return;
@@ -201,7 +136,7 @@ public static class ProjectilePoolManager
         Object.Destroy(instance);
     }
 
-    private static ObjectPool<GameObject> CreatePool(long key)
+    private static ObjectPool<GameObject> CreatePool(int key)
     {
         return new ObjectPool<GameObject>(
             createFunc: () =>
@@ -233,12 +168,12 @@ public static class ProjectilePoolManager
             },
             actionOnDestroy: obj =>
             {
-                if (!ReferenceEquals(obj, null)) InstanceKeys.Remove(obj);
                 if (obj == null)
                 {
                     return;
                 }
 
+                InstanceKeys.Remove(obj);
                 Object.Destroy(obj);
             },
             collectionCheck: true,
@@ -249,7 +184,7 @@ public static class ProjectilePoolManager
     private static void ResetPhysics(GameObject obj)
     {
         Rigidbody rb = obj.GetComponent<Rigidbody>();
-        if (rb != null && !rb.isKinematic)
+        if (rb != null)
         {
             rb.linearVelocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;

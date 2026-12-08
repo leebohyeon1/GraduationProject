@@ -63,8 +63,7 @@ public class PlayerInputHandler : MonoBehaviour, IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (InputDeviceDetector.Instance != null)
-            InputDeviceDetector.Instance.InputDeviceChanged.RemoveListener(OnInputDeviceChanged);
+        InputDeviceDetector.Instance.InputDeviceChanged.RemoveListener(OnInputDeviceChanged);
 
         // 이벤트 구독 해제
         _inputReader.MoveEvent -= OnMove;

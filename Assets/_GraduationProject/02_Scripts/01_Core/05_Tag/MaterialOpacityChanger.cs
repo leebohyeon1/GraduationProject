@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -16,11 +15,6 @@ public class MaterialOpacityChanger : MonoBehaviour
     [SerializeField] private int _materialIndex = 0;
 
     private Renderer _renderer;
-    private MaterialPropertyBlock _propertyBlock;
-    private readonly List<Material> _sharedMaterials = new List<Material>();
-    private static readonly int OpacityId = Shader.PropertyToID("_Opacity");
-    private static readonly int LegacyOpacityId = Shader.PropertyToID("Opacity");
-    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
     private void Awake()
     {
@@ -34,19 +28,14 @@ public class MaterialOpacityChanger : MonoBehaviour
     /// <param name="opacity">변경할 투명도 값 (일반적으로 0.0 ~ 1.0)</param>
     public void SetOpacity(float opacity)
     {
-        if (!_renderer) _renderer = GetComponent<Renderer>();
         if (_renderer != null)
         {
-            // Reading Renderer.materials implicitly creates native material copies.
-            // Keep the shared assets and override only this renderer's properties.
-            _renderer.GetSharedMaterials(_sharedMaterials);
-            if (_propertyBlock == null) _propertyBlock = new MaterialPropertyBlock();
             if (_targetSpecificMaterial)
             {
                 // 특정 인덱스의 메테리얼만 변경
-                if (_materialIndex >= 0 && _materialIndex < _sharedMaterials.Count)
+                if (_materialIndex >= 0 && _materialIndex < _renderer.materials.Length)
                 {
-                    ChangeOpacity(_materialIndex, _sharedMaterials[_materialIndex], opacity);
+                    ChangeOpacity(_renderer.materials[_materialIndex], opacity);
                 }
                 else
                 {
@@ -56,9 +45,9 @@ public class MaterialOpacityChanger : MonoBehaviour
             else
             {
                 // 모든 메테리얼 변경
-                for (int i = 0; i < _sharedMaterials.Count; i++)
+                foreach (Material mat in _renderer.materials)
                 {
-                    ChangeOpacity(i, _sharedMaterials[i], opacity);
+                    ChangeOpacity(mat, opacity);
                 }
             }
         }
@@ -68,29 +57,22 @@ public class MaterialOpacityChanger : MonoBehaviour
         }
     }
 
-    private void ChangeOpacity(int materialIndex, Material mat, float opacity)
+    private void ChangeOpacity(Material mat, float opacity)
     {
-        if (!mat) return;
-        _renderer.GetPropertyBlock(_propertyBlock, materialIndex);
-        // Preserve renderer-wide properties when adding its first indexed block.
-        if (_propertyBlock.isEmpty) _renderer.GetPropertyBlock(_propertyBlock);
         // 쉐이더의 프로퍼티 이름이 _Opacity 또는 Opacity인 경우 처리
-        if (mat.HasProperty(OpacityId))
+        if (mat.HasProperty("_Opacity"))
         {
-            _propertyBlock.SetFloat(OpacityId, opacity);
+            mat.SetFloat("_Opacity", opacity);
         }
-        else if (mat.HasProperty(LegacyOpacityId))
+        else if (mat.HasProperty("Opacity"))
         {
-            _propertyBlock.SetFloat(LegacyOpacityId, opacity);
+            mat.SetFloat("Opacity", opacity);
         }
-        else if (mat.HasProperty(BaseColorId)) // URP 기본 쉐이더 대응용 백업
+        else if (mat.HasProperty("_BaseColor")) // URP 기본 쉐이더 대응용 백업
         {
-            Color color = _propertyBlock.HasColor(BaseColorId)
-                ? _propertyBlock.GetColor(BaseColorId) : mat.GetColor(BaseColorId);
+            Color color = mat.GetColor("_BaseColor");
             color.a = opacity;
-            _propertyBlock.SetColor(BaseColorId, color);
+            mat.SetColor("_BaseColor", color);
         }
-        else return;
-        _renderer.SetPropertyBlock(_propertyBlock, materialIndex);
     }
 }

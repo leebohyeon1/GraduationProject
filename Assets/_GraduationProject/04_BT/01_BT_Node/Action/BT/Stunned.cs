@@ -70,13 +70,7 @@ public class Stunned : Node
         {
             return NodeState.FAILURE;
         }
-        // Some boss states (Idle/Move) have no transition to the weak-stun
-        // clip, so its FinishAction event may never arrive. Keep the normal
-        // animation exit, but bound weak stun by its already-authored deadline.
-        // Full stun still waits for its complete down/recovery animation.
-        bool weakStunExpired = runner.ParrySystem.CurrentStun == StunType.Weak &&
-            Time.time >= runner.ParrySystem.StunExitTime;
-        if ((Handler.IsActionFinished || weakStunExpired) && runner.ParrySystem._isStunned)
+        if (Handler.IsActionFinished && runner.ParrySystem._isStunned)
         {
             runner.ParrySystem.ClearStun();
             return NodeState.SUCCESS;
@@ -95,18 +89,17 @@ public class Stunned : Node
     private void BlockAllAttacks()
     {
         // WeakCounter Random Chance ?몃뱶 李⑤떒
-        brain.BlockSkillFor("WeakCounter", attackBlockDuration);
+        brain.StartSkillCooldown("WeakCounter", attackBlockDuration);
         
         for(int i = 0; i < attackSkills.Length; i++)
         {
             string attackSkill = attackSkills[i];
-            brain.BlockSkillFor(attackSkill, attackBlockDuration);
+            brain.StartSkillCooldown(attackSkill, attackBlockDuration);
         }
     }
 
     public override void OnExit()
     {
-        if (runner.EnemyHealth.IsDead) return;
         
         runner.ParrySystem.ClearStun();
         if (Handler != null) Handler.ResetAllFlags();

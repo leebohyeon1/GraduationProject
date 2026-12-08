@@ -17,7 +17,6 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
     /// True while hit window is open.
     /// </summary>
     public bool IsHitWindowOpen { get; private set; }
-    public event Action HitWindowOpened;
     /// <summary>
     /// True when the action is finished.
     /// </summary>
@@ -37,17 +36,6 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
 
     private Enemy _owner;
     private const int DefaultPlayerLayerMask = 1 << 9;
-
-    // Timeline animation events can arrive before deferred AI initialization.
-    // Presentation needs only the local owner and serialized feedback bindings.
-    private void Awake() => _owner = GetComponent<Enemy>();
-
-    private int GetFeedbackPhase()
-    {
-        var ai = _owner ? _owner._aiController : null;
-        if (ai == null || ai._aiBrain == null || ai._aiBrain.blackboard == null) return 0;
-        return ai._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0);
-    }
 
     /// <summary>
     /// 현재 피드백 재생 속도 배율입니다.
@@ -80,7 +68,6 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
         if(phase <= _owner._aiController._aiBrain.blackboard.GetValue<int>(EnemyBlackboardKeys.Phase))
         {
             IsHitWindowOpen = true;
-            HitWindowOpened?.Invoke();
         }
     }
     public void CloseHitWindow()
@@ -167,21 +154,16 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
     [Header("Feedbacks")]
     [SerializeField] private List<FeedbackPlayer> _feedbacks;
     Dictionary<string, MMF_Player> _feedbackDictionary = new Dictionary<string, MMF_Player>();
-    public bool IsFeedbackPlaying(string feedbackName)
-    {
-        foreach(var f in _feedbacks)if((f.name==feedbackName || (feedbackName=="Die" && f.name.EndsWith("_Die_FB"))) && f.feedback && f.feedback.IsPlaying)return true;
-        return false;
-    }
 
     /// <summary>
     /// Plays feedbacks by name based on current phase.
     /// </summary>
     public void PlayFeedback(string feedbackName)
     {
-        if (!CanPlayFeedback(feedbackName)) return;
+        if (_owner == null) return;
 
         // 블랙보드에서 현재 Phase를 가져옵니다.
-        int currentPhase = GetFeedbackPhase();
+        int currentPhase = _owner._aiController._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0);
 
         // 이름이 일치하고, ID(Phase)가 현재 페이즈보다 작거나 같은 모든 피드백을 재생합니다.
         foreach (var f in _feedbacks)
@@ -201,11 +183,11 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
     /// <summary>
     /// 지정 위치에서 피드백을 재생하고, damageDelay 후 범위 데미지를 적용합니다.
     /// </summary>
-    internal void PlayFeedbackAtPosition(string feedbackName, Vector3 position, bool applyDamage = true)
+    internal void PlayFeedbackAtPosition(string feedbackName, Vector3 position)
     {
-        if (!CanPlayFeedback(feedbackName)) return;
+        if (_owner == null) return;
 
-        int currentPhase = GetFeedbackPhase();
+        int currentPhase = _owner._aiController._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0);
 
         for (int i = 0; i < _feedbacks.Count; i++)
         {
@@ -220,7 +202,7 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
                 
                 f.feedback.PlayFeedbacks(spawnPos);
 
-                if (applyDamage && f.attackData != null && f.damageDelay >= 0f)
+                if (f.attackData != null && f.damageDelay >= 0f)
                 {
                     StartCoroutine(DealDamageAfterDelay(spawnPos, f));
                 }
@@ -342,31 +324,9 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
     /// </summary>
     public void PlayFeedback(string feedbackName, AttackType attackType)
     {
-        PlayFeedback(feedbackName, attackType, true);
-    }
+        if (_owner == null) return;
 
-    public void PlayFeedback(string feedbackName, AttackType attackType, bool allowHeavyFallback)
-    {
-        if (!CanPlayFeedback(feedbackName)) return;
-
-        int currentPhase = GetFeedbackPhase();
-
-        // Older prefab variants may not have a row for every combo/counter hit.
-        // Use that monster's matching impact family when the exact row is absent.
-        if (!_feedbacks.Exists(f => f.name == feedbackName && f.HitType == attackType && f.Phase <= currentPhase && f.feedback))
-        {
-            AttackType fallback = attackType <= AttackType.Normal_3 ? AttackType.Normal_0 :
-                (attackType == AttackType.Strong_1 || attackType == AttackType.Normal_Counter ? AttackType.Strong_1 : AttackType.Strong_2);
-            if (_feedbacks.Exists(f => f.name == feedbackName && f.HitType == fallback && f.Phase <= currentPhase && f.feedback))
-                attackType = fallback;
-            else
-            {
-                var first = _feedbacks.Find(f => f.name == feedbackName && f.Phase <= currentPhase && f.feedback &&
-                    (allowHeavyFallback || f.HitType <= AttackType.Normal_3));
-                if (first.feedback) attackType = first.HitType;
-                else return;
-            }
-        }
+        int currentPhase = _owner._aiController._aiBrain.blackboard.GetValueOrDefault<int>("Phase", 0);
 
         // 이름, 타입이 일치하고 ID가 현재 페이즈 이하인 모든 피드백을 재생합니다.
         foreach (var f in _feedbacks)
@@ -375,45 +335,6 @@ public class Enemy_AnimationEventHandler : MonoBehaviour
             {
                 // Debug.Log($"[피드백 재생 성공] 이름: {feedbackName}, 타입: {attackType}, Phase: {f.id}");
                 f.feedback.PlayFeedbacks(transform.position + f.offset);
-            }
-        }
-    }
-
-    private const string AttackEffectOnSuffix = "_On_FB";
-    private const string AttackEffectOffSuffix = "_Off_FB";
-
-    private bool CanPlayFeedback(string feedbackName)
-    {
-        if (_owner == null) _owner = GetComponent<Enemy>();
-        if (_owner == null) return false;
-        // An outgoing attack clip may send a final event during the death transition.
-        return _owner.StateType != EnemyStateType.Dead ||
-               string.IsNullOrEmpty(feedbackName) ||
-               !feedbackName.EndsWith(AttackEffectOnSuffix, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Ends paired, persistent attack effects when death skips their animation off event.
-    /// Stopping an MMF_Events player alone does not undo its SetActive(true) event.
-    /// </summary>
-    public void StopPersistentAttackEffects()
-    {
-        if (_feedbacks == null) return;
-
-        foreach (var start in _feedbacks)
-        {
-            if (string.IsNullOrEmpty(start.name) ||
-                !start.name.EndsWith(AttackEffectOnSuffix, StringComparison.Ordinal)) continue;
-
-            string stopName = start.name.Substring(0, start.name.Length - AttackEffectOnSuffix.Length) + AttackEffectOffSuffix;
-            foreach (var stop in _feedbacks)
-            {
-                if (stop.name != stopName || !stop.feedback) continue;
-
-                if (start.feedback) start.feedback.StopFeedbacks();
-                // Run the configured cleanup even if the AI/animation has already stopped.
-                // Only paired attack effects are affected; Die and Stun feedback stay intact.
-                stop.feedback.PlayFeedbacks(transform.position + stop.offset);
             }
         }
     }

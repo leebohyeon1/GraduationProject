@@ -70,7 +70,6 @@ public abstract class BaseAttackNode : Node
     private bool _hasSeenTag;
     private float _hitConfirmTime = -1f;
     private bool _didSetLock = false; 
-    private bool _attackStarted;
      private bool _hasHaltedMovement = false;
     protected bool _wasParriedDuringAttack = false; 
     protected bool _wasStunnedDuringAttack = false;
@@ -86,7 +85,6 @@ public abstract class BaseAttackNode : Node
         _hasSeenTag = false;
         _hitConfirmTime = -1f;
         _didSetLock = false;
-        _attackStarted = false;
         _hasHaltedMovement = false;
 
         if (!brain.blackboard.GetValue<EnemyAttackData>(attackKey, out _data))
@@ -122,7 +120,6 @@ public abstract class BaseAttackNode : Node
         runner.SetCurrentAttackData(_data);
         runner._stateController.SetLock(true);
         _didSetLock = true;
-        _attackStarted = true;
 
         IAstarAI ai = runner.GetComponent<IAstarAI>();
         if (ai != null) { ai.canMove = false; ai.isStopped = true; }
@@ -132,7 +129,6 @@ public abstract class BaseAttackNode : Node
         CharacterController cc = runner.GetComponent<CharacterController>();
         if (cc != null) { _originalStepOffset = cc.stepOffset; cc.stepOffset = 0f; }
 
-        runner.GetComponent<BossRushWeaponTrail>()?.BeginAttack();
         InitialMovementSetup();
         SpeedUp();
 
@@ -228,7 +224,6 @@ public abstract class BaseAttackNode : Node
 
     public sealed override void OnExit()
     {
-        if (!_attackStarted) return;
         if(ExitDelay > 0f)
         {
             runner.StartCoroutine(WaitAndExit(ExitDelay));
@@ -255,12 +250,6 @@ public abstract class BaseAttackNode : Node
 
     private void CleanupAllStates()
     {
-        // A rejected attempt never owned the attack state. Do not restart its
-        // cooldown or clear another active attack/stun while trying alternatives.
-        // Consume ownership before cleanup so repeated exit/abort calls are safe.
-        if (!_attackStarted) return;
-        _attackStarted = false;
-        runner.GetComponent<BossRushWeaponTrail>()?.EndAttack();
         SpecificCleanup();
         runner._aiController._aiBrain.StartSkillCooldown(attackKey);
         SpeedRecovery();
@@ -332,10 +321,8 @@ public abstract class BaseAttackNode : Node
             if (dir.sqrMagnitude > 0.001f) runner.transform.rotation = Quaternion.LookRotation(dir);
         }
     }
-    protected virtual bool UsesMeleeHitDetection => true;
     private void HandleHitDetection()
     {
-        if (!UsesMeleeHitDetection) return;
         if (Handler == null || !Handler.IsHitWindowOpen) return;
         var hitResult = AttackHitResolver.ResolveFirstPlayerHit(runner, _data, _hitMasks, _hitBuffer);
         if (!hitResult.DidHit || hitResult.Target == null)

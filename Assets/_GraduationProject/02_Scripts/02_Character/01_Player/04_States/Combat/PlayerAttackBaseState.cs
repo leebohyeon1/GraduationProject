@@ -317,7 +317,8 @@ public abstract class PlayerAttackBaseState : PlayerBaseState
     {
         p_AttackConfig.Damage.RemoveAllModifiersFromSource("CounterStack");
 
-        // Counter stacks are a resource, not a global damage modifier.
-
+        StatModifier NormalCounterModifier = new StatModifier(p_owner.RuntimeData.CounterStackDamageMultipliers[currentStack].Value,
+            StatModifierType.PercentAdd, "CounterStack");
+        p_AttackConfig.Damage.AddModifier(NormalCounterModifier);
     }
 }

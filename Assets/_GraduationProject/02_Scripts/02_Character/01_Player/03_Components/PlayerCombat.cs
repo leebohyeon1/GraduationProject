@@ -279,13 +279,6 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
         return ExecuteAttackInternal(attackData);
     }
 
-    // The released motion is not a successful parry. Enemy damage and gauge
-    // accumulation remain, while the success handler owns the heavy response.
-    public Collider[] ExecuteCounterMotionAttack(IRuntimeAttackConfig attackData)
-    {
-        return ExecuteAttackInternal(attackData, suppressEnemyHeavyResponse: true);
-    }
-
     /// <summary>
     /// 공격을 실행합니다. (커스텀 데미지 계산 지원)
     /// </summary>
@@ -297,16 +290,16 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     /// <summary>
     /// 내부 공격 실행 로직
     /// </summary>
-    private Collider[] ExecuteAttackInternal(IRuntimeAttackConfig data, Func<int, int> damageCalculator = null, bool suppressEnemyHeavyResponse = false)
+    private Collider[] ExecuteAttackInternal(IRuntimeAttackConfig data, Func<int, int> damageCalculator = null)
     {
         Vector3 attackCenter = GetAttackCenter(data);
         Vector3 halfExtents = data.AttackRadius / 2f;
 
-        Collider[] hitEnemies = Physics.OverlapBox(attackCenter, halfExtents, transform.rotation, _attackLayerMask, QueryTriggerInteraction.Collide);
+        Collider[] hitEnemies = Physics.OverlapBox(attackCenter, halfExtents, transform.rotation, _attackLayerMask);
 
         if (hitEnemies.Length > 0)
         {
-            ProcessHitEnemiesInternal(data, hitEnemies, damageCalculator, suppressEnemyHeavyResponse);
+            ProcessHitEnemiesInternal(data, hitEnemies, damageCalculator);
         }
         else
         {
@@ -319,7 +312,7 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     /// <summary>
     /// 공격에 맞은 적들에게 데미지를 입힙니다. (내부용)
     /// </summary>
-    private void ProcessHitEnemiesInternal(IRuntimeAttackConfig data, Collider[] hitObjects, Func<int, int> damageCalculator = null, bool suppressEnemyHeavyResponse = false)
+    private void ProcessHitEnemiesInternal(IRuntimeAttackConfig data, Collider[] hitObjects, Func<int, int> damageCalculator = null)
     {
         // 범위 내의 ObjectTotem 중 가장 가까운 것 하나만 선택하기 위한 변수
         ObjectTotem closestTotem = null;
@@ -339,25 +332,17 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
             }
         }
 
-        var processedTargets = new HashSet<IDamageable>();
         foreach (Collider obj in hitObjects)
         {
-            if (obj.TryGetComponent<IDamageable>(out var hitTarget) && !processedTargets.Add(hitTarget)) continue;
             // 패링된 적일 경우 넘긴다.
             if (obj.TryGetComponent<IParryable>(out var parryable) && IsEnemyCountered(parryable))
             {
                 continue;
             }
 
-            bool suppressHeavyResponse = suppressEnemyHeavyResponse && obj.TryGetComponent<EnemyHealth>(out _);
             if(obj.TryGetComponent<IStiffness>(out  var stiffness))
             {
-                int hitStiffness = (int)data.Stiffness.Value;
-                if (obj.TryGetComponent<EnemyShield>(out var shield))
-                    hitStiffness = shield.ScaleHitAmount(hitStiffness, transform);
-                // Keep Mon_Stiffness immunity and the confirmed-counter gate.
-                stiffness.AddStiffness(hitStiffness,
-                    suppressHeavyResponse ? AttackType.Normal_0 : data.AttackType);
+                stiffness.AddStiffness((int)data.Stiffness.Value, data.AttackType);
             }
 
             if (obj.TryGetComponent<IDamageable>(out var damageable))
@@ -386,8 +371,7 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
                     KnockbackForce = data.KnockbackConfig.StepDistance,
                     DeathKnockbackDuration = data.DeathKnockbackConfig.StepDuration,
                     DeathKnockbackForce = data.DeathKnockbackConfig.StepDistance,
-                    IsMagic = false,
-                    SuppressHeavyHitFeedback = suppressHeavyResponse
+                    IsMagic = false
                 };
 
                 int regainAmount = Mathf.RoundToInt(finalDamage * data.Regain.Value);
@@ -468,7 +452,6 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     public void IncreaseHeavyAttackComboIndex()
     {
         _heavyAttackComboIndex++;
-        _heavyAttackConsumedStacks = 0; // Count only stacks spent on this hit.
     }
 
     /// <summary>
@@ -481,12 +464,12 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     }
 
     /// <summary>
-    /// 강공격 가능 여부 확인 (스택이 남아 있고 2타를 아직 사용하지 않은 경우)
+    /// 강공격 가능 여부 확인 (패리 스택이 있고 최대 3콤보까지만 가능하도록 제한)
     /// </summary>
     public bool CanHeavyAttack()
     {
         // 패리 스택이 1개 이상 있어야 함
-        return _counterStacks > 0 && _heavyAttackComboIndex < 1;
+        return _counterStacks > 0;
     }
 
 
@@ -496,7 +479,7 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     public int CalculateHeavyAttackDamage(int baseDamage)
     {
         // 1타: base * stackMultiplier
-        // 2타: 기본 강공격 피해 * 이번 타격에서 실제 소모한 스택 수
+        // 2타 이상: base * stackMultiplier * consumedStacks
         int modifiedBase = baseDamage + Mathf.RoundToInt(baseDamage);
         float damage = modifiedBase;
         
@@ -561,15 +544,15 @@ public class PlayerCombat : MonoBehaviour, IDisposable, IEventListener<EnemyStat
     /// <summary>
     /// 패리 스택 소모 (강공격 시 호출)
     /// </summary>
-    public void ConsumeCounterStack(bool consumeAll = false)
+    public void ConsumeCounterStack()
     {
-        int consumed = consumeAll ? _counterStacks : Mathf.Min(1, _counterStacks);
-        _heavyAttackConsumedStacks = consumed;
-        if (consumed <= 0) return;
-
-        _counterStacks -= consumed;
-        _parryStackTimer = _counterStacks > 0 ? _data.CounterStackDuration.Value : 0f;
-        CounterStackChanged?.Invoke(_counterStacks);
+        if (_counterStacks > 0)
+        {
+            _counterStacks--;
+            _heavyAttackConsumedStacks++;
+            _parryStackTimer = _counterStacks > 0 ? _data.CounterStackDuration.Value : 0f;
+            CounterStackChanged?.Invoke(_counterStacks);
+        }
     }
 
     /// <summary>

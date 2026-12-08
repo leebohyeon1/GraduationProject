@@ -15,22 +15,20 @@ public class Service_Phase : ServiceNode
             return;
         }
         float healthPercent = (float)runner.EnemyHealth.CurrentHealth / (float)runner.EnemyHealth.MaxHealth;
-        int phase = Mathf.Max(1, runner._aiController._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0));
+        float phase = 1.0f;
 
         if (healthPercent <= 0.5f)
         {
             Debug.Log($"healthPercent: {healthPercent} runner.EnemyHealth.CurrentHealth: {runner.EnemyHealth.CurrentHealth} runner.EnemyHealth.MaxHealth: {runner.EnemyHealth.MaxHealth}    ");   
-            runner._aiController._aiBrain.blackboard.SetValue("RequestedPhase", 2f);
-            if (runner._aiController._aiBrain.blackboard.GetValueOrDefault<bool>("Phase_2", false)) phase = 2;
+            phase = 2.0f;
         }
         // if (healthPercent <= 0.25f)
         // {
-        //     runner._aiController._aiBrain.blackboard.SetValue("RequestedPhase", 2f);
-            if (runner._aiController._aiBrain.blackboard.GetValueOrDefault<bool>("Phase_2", false)) phase = 2;
+        //     phase = 2;
         // }
-        if(runner._aiController._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0) != phase)
+        if(runner._aiController._aiBrain.blackboard.GetValue<float>(EnemyBlackboardKeys.Phase) != phase)
             runner._aiController._aiBrain.blackboard.SetValue(EnemyBlackboardKeys.Phase, phase);
 
-        Debug.Log($"[Service_Phase] Health Percent: {healthPercent}, Current Phase: {runner._aiController._aiBrain.blackboard.GetValueOrDefault<int>(EnemyBlackboardKeys.Phase, 0)}");
+        Debug.Log($"[Service_Phase] Health Percent: {healthPercent}, Current Phase: {runner._aiController._aiBrain.blackboard.GetValue<float>(EnemyBlackboardKeys.Phase)}");
     }
 }
